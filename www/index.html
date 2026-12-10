@@ -1897,48 +1897,48 @@ function safeEval(expr) {
     C.showToast("📤 رُحّل للسحب");
   });
   
-   // ═══════════ التصدير والاستيراد ═══════════
+   getElementById("importFileInput"); 
+// ═══════════ التصدير والاستيراد ═══════════
 
+// 1. التصدير (مع قائمة المشاركة)
 document.getElementById("exportDataBtn").addEventListener("click", async () => {
   const payload = {
     app: "Chad A. V. S", version: 6, exportedAt: C.nowIso(),
     data: C.state
   };
   const json = JSON.stringify(payload, null, 2);
-  const filename = "ChadAVS_Backup.json"; // اسم ثابت
+  const filename = "ChadAVS_Backup.json";
 
-  // 1. استخدام Capacitor (للأندرويد)
-  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem) {
+  // الحل الاحترافي: الحفظ والمشاركة (لأندرويد)
+  if (window.Capacitor && window.Capacitor.Plugins) {
     try {
       const { Filesystem, Directory, Encoding } = window.Capacitor.Plugins;
-      
-      // محاولة حذف الملف القديم أولاً (إن وجد)
-      try {
-        await Filesystem.deleteFile({
-          path: filename,
-          directory: Directory.Documents
-        });
-      } catch (e) {
-        // تجاهل الخطأ إذا لم يكن الملف موجوداً من الأصل
-      }
+      const { Share } = window.Capacitor.Plugins;
 
-      // حفظ الملف الجديد
-      await Filesystem.writeFile({
+      // حفظ الملف في ذاكرة التخزين المؤقت (مسموح دائماً)
+      const result = await Filesystem.writeFile({
         path: filename,
         data: json,
-        directory: Directory.Documents,
+        directory: Directory.Cache,
         encoding: Encoding.UTF8
       });
-      
-      C.showToast(`✅ تم حفظ النسخة الحديثة (واستبدال القديمة)`);
+
+      // فتح قائمة المشاركة في الأندرويد
+      await Share.share({
+        title: 'نسخة احتياطية - Chad A. V. S',
+        text: 'يرجى حفظ الملف في Google Drive أو إرساله لنفسك كنسخة احتياطية.',
+        url: result.uri,
+        dialogTitle: 'اختر مكان حفظ النسخة الاحتياطية'
+      });
+
       return;
     } catch (err) {
       console.error("Export Error:", err);
-      C.showToast("⚠️ تعذر الحفظ في المستندات. جاري المحاولة كتنزيل عادي...");
+      C.showToast("⚠️ تعذر فتح قائمة المشاركة. جاري التنزيل...");
     }
   }
 
-  // 2. المحاولة العادية (إذا لم يتوفر Capacitor)
+  // الحل الاحتياطي (للمتصفح فقط)
   try {
     const blob = new Blob([json], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1949,12 +1949,13 @@ document.getElementById("exportDataBtn").addEventListener("click", async () => {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
-    C.showToast("✅ تم تنزيل الملف (تحقق من مجلد التنزيلات)");
+    C.showToast("✅ تم تنزيل الملف (تحقق من التنزيلات)");
   } catch (e) {
     C.showToast("⚠️ فشل التنزيل العادي.");
   }
 });
 
+// 2. الاستيراد (فتح ملف من الهاتف)
 document.getElementById("importDataBtn").addEventListener("click", () => {
   const inp = document.getElementById("importFileInput"); 
   inp.value = ""; 
@@ -2004,7 +2005,6 @@ document.getElementById("importFileInput").addEventListener("change", (e) => {
       document.getElementById("confirmOkBtn").onclick = () => {
         try { localStorage.setItem("CHAD_A_V_S_BACKUP_BEFORE_IMPORT", JSON.stringify(current)); } catch (_) {}
         
-        // تنظيف وتطبيع البيانات لضمان التوافق
         const safeState = {
           rateUsdToNew: Number(src.rateUsdToNew) || 0,
           cashBoxNew: Number(src.cashBoxNew) || 0,
@@ -2035,7 +2035,7 @@ document.getElementById("importFileInput").addEventListener("change", (e) => {
     }
   };
   reader.readAsText(file, "utf-8");
-});
+});     
     
   // ═══════════ تفريغ البيانات ═══════════
   document.getElementById("resetDataBtn").addEventListener("click", () => {
