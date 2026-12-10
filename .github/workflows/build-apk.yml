@@ -1,4 +1,4 @@
-name: Build Chad A. V. S APK
+name: Build Release APK
 
 on:
   workflow_dispatch:
@@ -36,18 +36,43 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Fix Kotlin Version Conflict
+      # 1. إنشاء مفتاح توقيع تلقائي
+      - name: Generate Keystore
         run: |
-          sed -i '/^android {/i\configurations.all { resolutionStrategy { force "org.jetbrains.kotlin:kotlin-stdlib:1.8.22" } }\n' android/app/build.gradle
+          keytool -genkey -v -keystore my-release-key.keystore -alias my-key-alias -keyalg RSA -keysize 2048 -validity 10000 -storepass password123 -keypass password123 -dname "CN=ChadAVS, OU=Dev, O=Dev, L=City, ST=State, C=SY"
 
-      - name: Build Debug APK
+      # 2. إعداد ملفات Gradle لاستخدام المفتاح
+      - name: Configure Keystore in Gradle
+        run: |
+          cat >> android/app/build.gradle <<EOL
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file("../../my-release-key.keystore")
+                      storePassword "password123"
+                      keyAlias "my-key-alias"
+                      keyPassword "password123"
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOL
+
+      # 3. بناء نسخة Release
+      - name: Build Release APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
-      - name: Upload APK artifact
+      # 4. رفع الملف النهائي
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: Chad-A-V-S-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: ChadAVS-Release-APK
+          path: android/app/build/outputs/apk/release/app-release.apk
