@@ -2023,22 +2023,24 @@ function safeEval(expr) {
 
   // ═══════════ تفريغ البيانات ═══════════
   document.getElementById("resetDataBtn").addEventListener("click", () => {
-    openConfirm("تفريغ البيانات", "⚠️ سيُحذف كل شيء نهائياً!", () => {
-      try {
-        localStorage.removeItem("CHAD_A_V_S_VAULT_V6");
-        localStorage.removeItem("CHAD_A_V_S_VAULT_V5");
-        localStorage.removeItem("CHAD_A_V_S_VAULT_V4");
-      } catch (_) {}
-      
-      C.state = { rateUsdToNew: 0, cashBoxNew: 0, cashBoxUsd: 0, cashBoxDeposits: [], categories: [], deposits: [], expenses: [], personalWithdrawals: [], debts: [], debtSettlements: [] };
-      C.saveState(); 
-      
-      C.renderMainVault(); C.refreshSelects(); C.renderVaultCategories(); C.renderCashBoxLog(); C.renderExpenseLog(); C.renderDebtLog();
-      C.closeModal("adminModal");
-      C.showToast("🗑️ تم تفريغ البيانات");
-    });
+  openConfirm("تفريغ البيانات", "⚠️ سيُحذف كل شيء نهائياً!", () => {
+    try {
+      localStorage.removeItem("CHAD_A_V_S_VAULT_V6");
+      localStorage.removeItem("CHAD_A_V_S_VAULT_V5");
+      localStorage.removeItem("CHAD_A_V_S_VAULT_V4");
+    } catch (_) {}
+    
+    C.state = { rateUsdToNew: 0, cashBoxNew: 0, cashBoxUsd: 0, cashBoxDeposits: [], categories: [], deposits: [], expenses: [], personalWithdrawals: [], debts: [], debtSettlements: [] };
+    C.saveState(); 
+    
+    C.renderMainVault(); C.refreshSelects(); C.renderVaultCategories(); C.renderCashBoxLog(); C.renderExpenseLog(); C.renderDebtLog();
+    C.closeModal("adminModal");
+    C.showToast("🗑️ تم تفريغ البيانات (جارٍ إعادة التشغيل...)");
+    
+    // إعادة تحميل التطبيق لضمان تفريغ الذاكرة المؤقتة بالكامل
+    setTimeout(() => { location.reload(); }, 1200);
   });
-
+});
   // ═══════════ التهيئة ═══════════
   function init() {
     C.loadState();
