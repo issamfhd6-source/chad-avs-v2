@@ -902,7 +902,7 @@
     });
     return { ok: true, appliedToCategory: true, split };
   }
-
+  
   // ═══════════ السحب الشخصي ═══════════
   function applyPersonalWithdrawal(source, amount, curr, note, date) {
     const totals = getTotals();
@@ -916,4 +916,25 @@
   }
 
   // ═══════════ التصدير للخارج ═══════════
-  
+  window.__CHAD = {
+    get state() { return state; },
+    set state(v) { state = v; },
+    showToast, roundUsd, fmtNew, fmtUsd, fmtCurr, currLabel,
+    prioLabel, escapeHtml, genId,
+    nowIso, dateKey, displayDate, isoToTimestamp,
+    normalizeCategory, normalizeDebt, normalizePersonalWithdrawal, normalizeCashBoxDeposit,
+    loadState, saveState,
+    convertAmount, getRateSafe, hasRate, computeSplit,
+    findCategory, getCategoryBalanceInCurr, addToCategory, deductFromCategory,
+    applyDepositToCategory, getTotals, addToCashBox, deductFromCashBox,
+    applyDebtCreation, applyDebtSettlement, applyPersonalWithdrawal,
+    CATEGORY_COLORS,
+    _getPending: () => pendingSupplement,
+    _setPending: (v) => { pendingSupplement = v; },
+    _getModal: () => currentModalId,
+    _setModal: (v) => { currentModalId = v; },
+    _getCalc: () => ({ expr: calcExpr, val: calcLastVal }),
+    _setCalc: (expr, val) => { calcExpr = expr; calcLastVal = val; }
+  };
+})();
+</script>
