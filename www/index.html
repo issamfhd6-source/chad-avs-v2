@@ -914,7 +914,7 @@
     state.personalWithdrawals.push(normalizePersonalWithdrawal({ source, amount, currency: curr, note, date: date || nowIso() }));
     return { ok: true };
   }
-
+  
   // ═══════════ التصدير للخارج ═══════════
   window.__CHAD = {
     get state() { return state; },
@@ -938,3 +938,406 @@
   };
 })();
 </script>
+    <script>
+// ═══════════ 1. دوال العرض ═══════════
+(function() {
+  "use strict";
+  const C = window.__CHAD;
+
+  function refreshSelects() {
+    const active = C.state.categories.filter(c => !c.archived);
+    const opts = active.length
+      ? active.map(c => `<option value="${c.id}">${C.escapeHtml(c.name)}</option>`).join("")
+      : `<option value="">لا توجد أصناف</option>`;
+    ["depCatSelect","expCatSelect","debtCatSelect","suppCatSelect"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = opts;
+    });
+  }
+
+  function renderMainVault() {
+    const t = C.getTotals();
+    
+    // صندوق النقد
+    const cbNew = document.getElementById("cashBoxTotalNew");
+    const cbUsd = document.getElementById("cashBoxTotalUsd");
+    if (cbNew) cbNew.textContent = `${C.fmtNew(t.cashBoxTotalNew)} ل.س`;
+    if (cbUsd) cbUsd.textContent = t.rate > 0 ? `${C.fmtUsd(t.cashBoxTotalUsd)} $` : "— (أدخل سعر الصرف)";
+
+    // إجمالي الأصناف
+    const totalNew = document.getElementById("vaultTotalNew");
+    const totalUsd = document.getElementById("vaultTotalUsd");
+    const profitVal = document.getElementById("vaultProfitValue");
+    const profitSub = document.getElementById("vaultProfitSub");
+    const savingsVal = document.getElementById("vaultSavingsValue");
+    const savingsSub = document.getElementById("vaultSavingsSub");
+    const origVal = document.getElementById("vaultOrigValue");
+    const rate = document.getElementById("rateInput");
+    const rateDisplay = document.getElementById("rateCurrentDisplay");
+
+    if (totalNew) totalNew.textContent = `${C.fmtNew(t.totalVaultNew)} ل.س`;
+    if (totalUsd) totalUsd.textContent = t.rate > 0 ? `${C.fmtUsd(t.totalVaultUsd)} $` : "— (أدخل سعر الصرف)";
+    if (profitVal) profitVal.textContent = C.fmtNew(t.availableProfitNew);
+    if (profitSub) profitSub.textContent = `من أصل ${C.fmtNew(t.totalNetProfitNew)}`;
+    if (savingsVal) savingsVal.textContent = C.fmtNew(t.availableSavingsNew);
+    if (savingsSub) savingsSub.textContent = `من أصل ${C.fmtNew(t.totalSavingsNew)}`;
+    if (origVal) origVal.textContent = C.fmtNew(t.totalOrigProfitNew);
+    
+    if (rate && document.activeElement !== rate) rate.value = C.state.rateUsdToNew || "";
+    if (rateDisplay) {
+      if (t.rate > 0) {
+        rateDisplay.textContent = `1$ = ${C.fmtNew(t.rate)} ل.س`;
+        rateDisplay.classList.remove("rate-empty");
+      } else {
+        rateDisplay.textContent = "غير محدد";
+        rateDisplay.classList.add("rate-empty");
+      }
+    }
+  }
+
+  function categoryUsageCheck(catId) {
+    const s = C.state;
+    const linkedExp = s.expenses.filter(e => e.categoryId === catId || e.supplementCategoryId === catId).length;
+    const linkedDebt = s.debts.filter(d => d.categoryId === catId && d.remainingAmount > 1e-5).length;
+    return {
+      linkedExpenses: linkedExp, linkedDebts: linkedDebt,
+      canDelete: linkedExp === 0 && linkedDebt === 0,
+      canArchive: linkedDebt === 0
+    };
+  }
+
+  function renderVaultCategories() {
+    const box = document.getElementById("vaultCategoriesList");
+    if (!box) return;
+    const active = C.state.categories.filter(c => !c.archived);
+    if (!active.length) {
+      box.innerHTML = `<div class="card muted">لا توجد أصناف. أضف صنفاً من الأعلى.</div>`;
+      return;
+    }
+    const rate = C.getRateSafe();
+    box.innerHTML = active.map(cat => {
+      const bNew = Number(cat.balanceNew) || 0;
+      const bUsd = Number(cat.balanceUsd) || 0;
+      const bNewEq = bNew + (rate > 0 ? bUsd * rate : 0);
+      const bUsdEq = rate > 0 ? C.roundUsd(bNewEq / rate) : C.roundUsd(bUsd);
+      const origP = Number(cat.originalProfitNew) || 0;
+      const savP = origP / 5;
+      const netP = origP - savP;
+      const u = categoryUsageCheck(cat.id);
+      const archiveBtn = u.canArchive
+        ? `<button class="btn-sm btn-warn" data-archive-cat="${cat.id}">أرشفة</button>`
+        : `<button class="btn-sm" disabled title="مرتبط بدين">🔒</button>`;
+      const delBtn = u.canDelete
+        ? `<button class="btn-sm btn-bad" data-del-cat="${cat.id}">حذف</button>`
+        : `<button class="btn-sm" disabled title="مرتبط بمصروف أو دين">🔒</button>`;
+      return `<div class="card">
+        <div class="card-top">
+          <strong><span class="cat-dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.name)}</strong>
+          <div class="card-actions">
+            <button class="btn-sm" data-edit-cat="${cat.id}">تعديل</button>${archiveBtn}${delBtn}
+          </div>
+        </div>
+        <div style="margin-bottom:4px;">رصيد: <strong>${C.fmtNew(bNewEq)} ل.س</strong>${rate > 0 ? ` | <strong>${C.fmtUsd(bUsdEq)} $</strong>` : ""}</div>
+        <div class="muted">
+          <span class="badge info">ربح/10: ${C.fmtNew(cat.profitPerTenNew)}</span>
+          <span class="badge ok">صافي الربح: ${C.fmtNew(netP)}</span>
+          <span class="badge warn">التوفير: ${C.fmtNew(savP)}</span>
+        </div>
+      </div>`;
+    }).join("");
+  }
+
+  function renderCashBoxLog() {
+    const list = document.getElementById("cashBoxLogList");
+    if (!list) return;
+    const items = C.state.cashBoxDeposits.slice().sort((a, b) => C.isoToTimestamp(b.date) - C.isoToTimestamp(a.date));
+    if (!items.length) { list.innerHTML = `<div class="card muted">لا توجد إيداعات في الصندوق.</div>`; return; }
+    list.innerHTML = items.map(dep => `<div class="card">
+      <div class="card-top">
+        <strong>${C.fmtCurr(dep.amount, dep.currency)} ${C.currLabel(dep.currency)}</strong>
+        <div class="card-actions"><button class="btn-sm btn-bad" data-del-cb-dep="${dep.id}">حذف</button></div>
+      </div>
+      <div class="muted">${dep.note ? C.escapeHtml(dep.note) : "بدون بيان"}</div>
+      <div class="muted">📅 ${C.displayDate(dep.date)}</div>
+    </div>`).join("");
+  }
+
+  function renderDepositLog() {
+    const list = document.getElementById("depLogList");
+    if (!list) return;
+    const search = (document.getElementById("depSearchInput")?.value || "").trim().toLowerCase();
+    let items = C.state.deposits.slice();
+    if (search) items = items.filter(d => (d.categoryName + " " + (d.note || "")).toLowerCase().includes(search));
+    items.sort((a, b) => C.isoToTimestamp(b.date) - C.isoToTimestamp(a.date));
+    if (!items.length) { list.innerHTML = `<div class="card muted">لا توجد إيداعات مطابقة.</div>`; return; }
+    list.innerHTML = items.map(dep => `<div class="card">
+      <div class="card-top">
+        <strong>${C.fmtCurr(dep.amount, dep.currency)} ${C.currLabel(dep.currency)}</strong>
+        <div class="card-actions">
+          <button class="btn-sm" data-edit-dep="${dep.id}">تعديل</button>
+          <button class="btn-sm btn-bad" data-del-dep="${dep.id}">حذف</button>
+        </div>
+      </div>
+      <div class="muted">الصنف: <strong>${C.escapeHtml(dep.categoryName)}</strong> | أُضيف: <strong>${C.fmtCurr(dep.netVaultAmount, dep.currency)}</strong>${dep.note ? ` — ${C.escapeHtml(dep.note)}` : ""}</div>
+      <div class="muted">📅 ${C.displayDate(dep.date)}</div>
+    </div>`).join("");
+  }
+
+  function renderExpenseLog() {
+    const list = document.getElementById("expLogList");
+    if (!list) return;
+    let items = C.state.expenses.slice();
+    items.sort((a, b) => C.isoToTimestamp(b.date) - C.isoToTimestamp(a.date));
+    if (!items.length) { list.innerHTML = `<div class="card muted">لا توجد سحوبات مطابقة.</div>`; return; }
+    const prioBadge = p => p === "necessities" ? "bad" : p === "normal" ? "warn" : "info";
+    list.innerHTML = items.map(exp => `<div class="card">
+      <div class="card-top">
+        <strong><span class="badge ${prioBadge(exp.priority)}">${C.prioLabel(exp.priority)}</span> ${C.fmtCurr(exp.amount, exp.currency)} ${C.currLabel(exp.currency)}</strong>
+        <div class="card-actions">
+          <button class="btn-sm" data-edit-exp="${exp.id}">تعديل</button>
+          <button class="btn-sm btn-bad" data-del-exp="${exp.id}">حذف</button>
+        </div>
+      </div>
+      <div class="muted">${exp.isExternal ? "خارجي (صندوق النقد)" : `صنف: ${C.escapeHtml(exp.categoryName)}`}${exp.supplementCategoryName ? ` + مُكمِّل: ${C.escapeHtml(exp.supplementCategoryName)}` : ""}${exp.note ? ` — ${C.escapeHtml(exp.note)}` : ""}</div>
+      <div class="muted">📅 ${C.displayDate(exp.date)}</div>
+    </div>`).join("");
+  }
+
+  function renderPersonalAvailable() {
+    const box = document.getElementById("personalAvailableBox");
+    if (!box) return;
+    const src = document.getElementById("personalSourceSelect")?.value || "profit";
+    const t = C.getTotals();
+    const available = src === "profit" ? t.availableProfitNew : t.availableSavingsNew;
+    const total = src === "profit" ? t.totalNetProfitNew : t.totalSavingsNew;
+    const withdrawn = src === "profit" ? t.personalFromProfitNew : t.personalFromSavingsNew;
+    const label = src === "profit" ? "الربح الصافي" : "التوفير";
+    box.innerHTML = `<div>المتاح من <strong>${label}</strong>: <strong style="color:var(--profit);font-size:1.05rem;">${C.fmtNew(available)} ل.س</strong></div>
+      <div class="muted" style="margin-top:4px;">الإجمالي: ${C.fmtNew(total)} | المسحوب سابقاً: ${C.fmtNew(withdrawn)}</div>`;
+  }
+
+  function renderPersonalLog() {
+    const list = document.getElementById("personalLogList");
+    if (!list) return;
+    const items = C.state.personalWithdrawals.slice().sort((a, b) => C.isoToTimestamp(b.date) - C.isoToTimestamp(a.date));
+    if (!items.length) { list.innerHTML = `<div class="card muted">لا توجد سحوبات شخصية.</div>`; return; }
+    list.innerHTML = items.map(p => {
+      const srcLabel = p.source === "profit" ? "الربح الصافي" : "التوفير";
+      const srcColor = p.source === "profit" ? "var(--profit)" : "var(--savings)";
+      return `<div class="card">
+        <div class="card-top">
+          <strong>${C.fmtCurr(p.amount, p.currency)} ${C.currLabel(p.currency)}</strong>
+          <div class="card-actions"><button class="btn-sm btn-bad" data-del-pw="${p.id}">حذف</button></div>
+        </div>
+        <div class="muted">المصدر: <strong style="color:${srcColor}">${srcLabel}</strong>${p.note ? ` — ${C.escapeHtml(p.note)}` : ""}</div>
+        <div class="muted">📅 ${C.displayDate(p.date)}</div>
+      </div>`;
+    }).join("");
+  }
+
+  function renderDebtLog() {
+    const list = document.getElementById("debtLogList");
+    if (!list) return;
+    const s = C.state;
+    const rate = C.getRateSafe();
+    const filtered = s.debts.slice().sort((a, b) => C.isoToTimestamp(b.date) - C.isoToTimestamp(a.date));
+    if (!filtered.length) { list.innerHTML = `<div class="card muted">لا توجد ديون مسجلة.</div>`; return; }
+    list.innerHTML = filtered.map(d => {
+      const rem = Math.max(0, Number(d.remainingAmount) || 0);
+      const total = Number(d.originalAmount || d.amount) || 0;
+      const done = rem <= 1e-5;
+      const paid = total - rem;
+      const pct = total > 0 ? Math.min(100, Math.round((paid / total) * 100)) : 0;
+      const dirBadge = d.direction === "mine" ? `<span class="badge ok">دين لي</span>` : `<span class="badge bad">دين عليي</span>`;
+      const scopeText = d.scope === "general" ? "صندوق النقد (خاص)" : `صنف: ${C.escapeHtml(d.categoryName || "—")}`;
+      const remColor = done ? "var(--profit)" : "var(--savings)";
+      return `<div class="card">
+        <div class="card-top">
+          <strong>${dirBadge} ${C.escapeHtml(d.person)}</strong>
+          <div class="card-actions">
+            ${!done ? `<button class="btn-sm btn-ok" data-settle-debt="${d.id}">دفعة</button>` : `<span class="badge ok">مسدد ✓</span>`}
+            <button class="btn-sm" data-edit-debt="${d.id}">تعديل</button>
+            <button class="btn-sm btn-bad" data-del-debt="${d.id}">حذف</button>
+          </div>
+        </div>
+        <div class="muted">الكلي: <strong>${C.fmtCurr(total, d.currency)}</strong></div>
+        <div style="margin:6px 0;"><strong style="color:${remColor};font-size:1.05rem;">المتبقي: ${C.fmtCurr(rem, d.currency)}</strong></div>
+        <div style="height:6px;background:#222;border-radius:3px;overflow:hidden;margin:4px 0 6px;"><div style="height:100%;width:${pct}%;background:${remColor};"></div></div>
+        <div class="muted">${pct}% مسدد | ${C.escapeHtml(scopeText)}${d.note ? ` — ${C.escapeHtml(d.note)}` : ""}</div>
+        <div class="muted">📅 ${C.displayDate(d.date)}</div>
+      </div>`;
+    }).join("");
+  }
+
+  function renderArchivedList() {
+    const box = document.getElementById("archivedList");
+    if (!box) return;
+    const archived = C.state.categories.filter(c => c.archived);
+    if (!archived.length) { box.innerHTML = `<div class="card muted">لا توجد أصناف مؤرشفة.</div>`; return; }
+    box.innerHTML = archived.map(cat => {
+      const u = categoryUsageCheck(cat.id);
+      const delBtn = u.canDelete
+        ? `<button class="btn-sm btn-bad" data-del-cat="${cat.id}">حذف نهائي</button>`
+        : `<button class="btn-sm" disabled title="مرتبط بمصروف أو دين">🔒</button>`;
+      return `<div class="card" style="opacity:0.6;">
+        <div class="card-top">
+          <strong><span class="cat-dot" style="background:${cat.color}"></span>${C.escapeHtml(cat.name)} (مؤرشف)</strong>
+          <div class="card-actions"><button class="btn-sm btn-ok" data-restore-cat="${cat.id}">استعادة</button>${delBtn}</div>
+        </div>
+        <div class="muted">رصيد: ${C.fmtNew(cat.balanceNew)} ل.س</div>
+      </div>`;
+    }).join("");
+  }
+
+  Object.assign(C, {
+    refreshSelects, renderMainVault, renderVaultCategories, renderCashBoxLog,
+    renderDepositLog, renderExpenseLog, renderPersonalAvailable, renderPersonalLog,
+    renderDebtLog, renderArchivedList, categoryUsageCheck
+  });
+})();
+</script>
+
+<script>
+// ═══════════ 2. الأحداث الأساسية ═══════════
+(function() {
+  "use strict";
+  const C = window.__CHAD;
+
+  // ✅ تم إصلاح زر الرجوع هنا
+  function openModal(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add("open"); C._setModal(id); document.body.style.overflow = "hidden";
+    try { history.pushState({ modal: id }, ""); } catch (_) {}
+  }
+  
+  function closeModal(id, fromPop) {
+    const el = document.getElementById(id);
+    if (el && el.classList.contains("open")) {
+      el.classList.remove("open");
+      if (C._getModal() === id) C._setModal(null);
+      if (!document.querySelector(".modal.open")) document.body.style.overflow = "";
+      if (!fromPop && history.state && history.state.modal === id) {
+        try { history.back(); } catch (_) {}
+      }
+    }
+  }
+
+  try { history.replaceState({ root: true }, ""); } catch (_) {}
+  window.addEventListener("popstate", () => {
+    const openM = document.querySelector(".modal.open");
+    if (openM) {
+      closeModal(openM.id, true);
+    } else {
+      if (confirm("هل تريد الخروج من التطبيق؟")) {
+        if (window.Capacitor && window.Capacitor.Plugins?.App) window.Capacitor.Plugins.App.exitApp();
+      } else {
+        try { history.pushState({ root: true }, ""); } catch (_) {}
+      }
+    }
+  });
+  try { history.pushState({ root: true }, ""); } catch (_) {}
+
+  document.querySelectorAll("[data-close]").forEach(btn => {
+    btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close")));
+  });
+
+  document.getElementById("exitAppBtn").addEventListener("click", () => {
+    if (confirm("هل تريد الخروج من التطبيق؟")) {
+      if (window.Capacitor && window.Capacitor.Plugins?.App) window.Capacitor.Plugins.App.exitApp();
+      else window.close();
+    }
+  });
+
+  // التبويبات
+  document.querySelectorAll(".tabs").forEach(tabsEl => {
+    tabsEl.querySelectorAll(".tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        const targetId = tab.dataset.tab;
+        if (!targetId) return;
+        tabsEl.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+        tab.classList.add("active");
+        const modal = tabsEl.closest(".modal");
+        if (modal) {
+          modal.querySelectorAll(":scope > .box > .tab-content").forEach(tc => tc.style.display = "none");
+          const target = modal.querySelector("#tab" + targetId.charAt(0).toUpperCase() + targetId.slice(1));
+          if (target) target.style.display = "block";
+        }
+        if (targetId === "moneyLog") C.renderDepositLog();
+        else if (targetId === "moneyCashBox") C.renderCashBoxLog();
+        else if (targetId === "expLog") C.renderExpenseLog();
+        else if (targetId === "expPersonal") C.renderPersonalAvailable();
+        else if (targetId === "debtLog") C.renderDebtLog();
+      });
+    });
+  });
+
+  // فتح النوافذ
+  document.getElementById("openMoneyBtn").addEventListener("click", () => {
+    C.refreshSelects(); C.renderVaultCategories(); C.renderCashBoxLog();
+    document.getElementById("depDateInput").value = C.nowIso();
+    document.getElementById("cbDateInput").value = C.nowIso();
+    openModal("moneyModal");
+  });
+
+  document.getElementById("openExpenseBtn").addEventListener("click", () => {
+    C.refreshSelects(); C.renderPersonalAvailable(); C.renderExpenseLog();
+    document.getElementById("expDateInput").value = C.nowIso();
+    document.getElementById("extDateInput").value = C.nowIso();
+    document.getElementById("personalDateInput").value = C.nowIso();
+    openModal("expenseModal");
+  });
+
+  document.getElementById("openDebtsBtn").addEventListener("click", () => {
+    C.refreshSelects(); C.renderDebtLog();
+    document.getElementById("debtDateInput").value = C.nowIso();
+    openModal("debtsModal");
+  });
+
+  document.getElementById("openBackupBtn").addEventListener("click", () => openModal("backupModal"));
+  document.getElementById("openAdminBtn").addEventListener("click", () => { C.renderArchivedList(); openModal("adminModal"); });
+  document.getElementById("openCalcBtn").addEventListener("click", () => openModal("calcModal"));
+
+  // حفظ سعر الصرف
+  document.getElementById("saveRateBtn").addEventListener("click", () => {
+    const val = Number(document.getElementById("rateInput").value);
+    if (!Number.isFinite(val) || val < 0) { C.showToast("أدخل سعر صرف صحيحاً"); return; }
+    C.state.rateUsdToNew = val;
+    C.saveState(); C.renderMainVault(); C.renderVaultCategories();
+    C.showToast("✅ تم حفظ سعر الصرف");
+  });
+
+  // Color Picker
+  let selectedNewColor = C.CATEGORY_COLORS[0];
+  function buildColorPicker() {
+    const box = document.getElementById("colorPickerNew");
+    if (!box) return;
+    box.innerHTML = C.CATEGORY_COLORS.map(c =>
+      `<div class="color-chip${c === selectedNewColor ? " selected" : ""}" data-color="${c}" style="background:${c}"></div>`
+    ).join("");
+    box.querySelectorAll(".color-chip").forEach(chip => {
+      chip.addEventListener("click", () => {
+        selectedNewColor = chip.dataset.color;
+        box.querySelectorAll(".color-chip").forEach(x => x.classList.remove("selected"));
+        chip.classList.add("selected");
+      });
+    });
+  }
+  buildColorPicker();
+
+  // إضافة صنف
+  document.getElementById("addCatBtn").addEventListener("click", () => {
+    const name = document.getElementById("newCatName").value.trim();
+    const profitPerTenNew = Number(document.getElementById("newCatProfitPerUnit").value) || 0;
+    if (!name) { C.showToast("اكتب اسم الصنف"); return; }
+    C.state.categories.push(C.normalizeCategory({ name, profitPerTenNew, color: selectedNewColor }));
+    C.saveState(); C.refreshSelects(); C.renderVaultCategories(); C.renderMainVault();
+    document.getElementById("newCatName").value = "";
+    document.getElementById("newCatProfitPerUnit").value = "";
+    selectedNewColor = C.CATEGORY_COLORS[Math.floor(Math.random() * C.CATEGORY_COLORS.length)];
+    buildColorPicker();
+    C.showToast("✅ تمت إضافة الصنف");
+  });
+
+  // رصيد الصنف (الإيداع)
+  
