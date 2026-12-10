@@ -1846,7 +1846,7 @@
       });
       return;
     }
-
+    
     if (ds.delPw) {
       const p = C.state.personalWithdrawals.find(x => x.id === ds.delPw); if (!p) return;
       openConfirm("حذف السحب الشخصي", "سيُعاد المبلغ إلى الخزنة.", () => {
@@ -1857,3 +1857,192 @@
       return;
     }
   });
+function safeEval(expr) {
+    try {
+      const clean = expr.replace(/[^0-9+\-*/.%()]/g, "");
+      if (!clean) return null;
+      const res = Function(`"use strict"; return (${clean})`)();
+      return Number.isFinite(res) ? res : null;
+    } catch (_) { return null; }
+  }
+  document.getElementById("calcKeys").addEventListener("click", (e) => {
+    const k = e.target.dataset.k; if (!k) return;
+    let expr = C._getCalc().expr;
+    if (k === "C") { C._setCalc("", 0); document.getElementById("calcExpr").textContent = ""; document.getElementById("calcRes").textContent = "0"; }
+    else if (k === "DEL") { C._setCalc(expr.slice(0, -1), C._getCalc().val); }
+    else if (k === "=") {
+      const res = safeEval(expr);
+      if (res !== null) { C._setCalc(String(res), res); document.getElementById("calcRes").textContent = C.fmtNew(res); }
+    } else { C._setCalc(expr + k, C._getCalc().val); }
+    const curExpr = C._getCalc().expr;
+    document.getElementById("calcExpr").textContent = curExpr;
+    const curRes = safeEval(curExpr);
+    if (curRes !== null && k !== "=") document.getElementById("calcRes").textContent = C.fmtNew(curRes);
+  });
+  document.getElementById("applyCalcExp").addEventListener("click", () => {
+    const v = C._getCalc().val || 0;
+    document.getElementById("expAmountInput").value = v;
+    document.getElementById("extAmountInput").value = v;
+    C.closeModal("calcModal");
+    C.showToast("📤 رُحّل للسحب");
+  });
+
+  // ═══════════ التصدير والاستيراد الآمن ═══════════
+  function downloadFile(json, filename) {
+    const capFs = window.Capacitor?.Plugins?.Filesystem;
+    if (capFs) {
+      (async () => {
+        try {
+          const Directory = window.Capacitor.Plugins.Directory || { Documents: "DOCUMENTS" };
+          const Encoding = window.Capacitor.Plugins.Encoding || { UTF8: "utf8" };
+          await capFs.writeFile({
+            path: filename, data: json,
+            directory: Directory.Documents, encoding: Encoding.UTF8
+          });
+          C.showToast(`✅ تم الحفظ في المستندات: ${filename}`);
+        } catch (e) {
+          C.showToast("⚠️ تعذر الحفظ، جاري التنزيل...");
+          fallbackDownload(json, filename);
+        }
+      })();
+      return;
+    }
+    fallbackDownload(json, filename);
+  }
+
+  function fallbackDownload(json, filename) {
+    try {
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      C.showToast("✅ نُزّل ملف النسخة الاحتياطية");
+    } catch (e) {
+      C.showToast("⚠️ تعذر التنزيل");
+    }
+  }
+
+  document.getElementById("exportDataBtn").addEventListener("click", () => {
+    const payload = {
+      app: "Chad A. V. S", version: 6, exportedAt: C.nowIso(),
+      data: C.state
+    };
+    const json = JSON.stringify(payload, null, 2);
+    const filename = `ChadAVS_Backup_${C.dateKey()}.json`;
+    downloadFile(json, filename);
+  });
+
+  document.getElementById("importDataBtn").addEventListener("click", () => {
+    const inp = document.getElementById("importFileInput"); inp.value = ""; inp.click();
+  });
+
+  document.getElementById("importFileInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      try {
+        const parsed = JSON.parse(String(ev.target.result || ""));
+        const src = parsed?.data && typeof parsed.data === "object" ? parsed.data : parsed;
+        
+        if (!src || !Array.isArray(src.categories)) {
+          C.showToast("⚠️ ملف غير صالح");
+          return;
+        }
+
+        const current = C.state;
+        const summary = `
+          <div class="notice info">
+            <strong>📊 البيانات الجديدة (من الملف):</strong>
+            <div class="muted" style="margin-top:6px;line-height:1.8;">
+              • الأصناف: <strong>${(src.categories || []).length}</strong><br>
+              • الإيداعات: <strong>${(src.deposits || []).length}</strong><br>
+              • المصروفات: <strong>${(src.expenses || []).length}</strong><br>
+              • الديون: <strong>${(src.debts || []).length}</strong>
+            </div>
+          </div>
+          <div class="notice bad">
+            <strong>⚠️ البيانات الحالية (ستُستبدل):</strong>
+            <div class="muted" style="margin-top:6px;line-height:1.8;">
+              • الأصناف: ${current.categories.length} | الإيداعات: ${current.deposits.length}<br>
+              • المصروفات: ${current.expenses.length} | الديون: ${current.debts.length}
+            </div>
+          </div>
+          <div class="muted" style="text-align:center;margin-top:8px;">هل تريد المتابعة؟</div>
+        `;
+        
+        document.getElementById("confirmTitle").textContent = "استيراد البيانات";
+        document.getElementById("confirmBody").innerHTML = summary;
+        C.openModal("confirmModal");
+        
+        document.getElementById("confirmOkBtn").onclick = () => {
+          try { localStorage.setItem("CHAD_A_V_S_BACKUP_BEFORE_IMPORT", JSON.stringify(current)); } catch (_) {}
+          
+          const safeState = {
+            rateUsdToNew: Number(src.rateUsdToNew) || 0,
+            cashBoxNew: Number(src.cashBoxNew) || 0,
+            cashBoxUsd: C.roundUsd(Number(src.cashBoxUsd) || 0),
+            cashBoxDeposits: Array.isArray(src.cashBoxDeposits) ? src.cashBoxDeposits.map(C.normalizeCashBoxDeposit) : [],
+            categories: (src.categories || []).map(C.normalizeCategory),
+            deposits: Array.isArray(src.deposits) ? src.deposits : [],
+            expenses: Array.isArray(src.expenses) ? src.expenses : [],
+            personalWithdrawals: Array.isArray(src.personalWithdrawals) ? src.personalWithdrawals.map(C.normalizePersonalWithdrawal) : [],
+            debts: Array.isArray(src.debts) ? src.debts.map(C.normalizeDebt) : [],
+            debtSettlements: Array.isArray(src.debtSettlements) ? src.debtSettlements : [],
+            lastBackupDate: String(src.lastBackupDate || "")
+          };
+
+          C.state = safeState;
+          C.saveState();
+          
+          C.renderMainVault(); C.refreshSelects(); C.renderVaultCategories(); 
+          C.renderCashBoxLog(); C.renderExpenseLog(); C.renderDebtLog();
+          
+          C.closeModal("confirmModal"); C.closeModal("backupModal");
+          C.showToast("✅ تم استيراد البيانات بنجاح");
+        };
+        document.getElementById("confirmCancelBtn").onclick = () => C.closeModal("confirmModal");
+
+      } catch (err) { 
+        C.showToast("⚠️ تعذر قراءة الملف أو الملف تالف"); 
+      }
+    };
+    reader.readAsText(file, "utf-8");
+  });
+
+  // ═══════════ تفريغ البيانات ═══════════
+  document.getElementById("resetDataBtn").addEventListener("click", () => {
+    openConfirm("تفريغ البيانات", "⚠️ سيُحذف كل شيء نهائياً!", () => {
+      try {
+        localStorage.removeItem("CHAD_A_V_S_VAULT_V6");
+        localStorage.removeItem("CHAD_A_V_S_VAULT_V5");
+        localStorage.removeItem("CHAD_A_V_S_VAULT_V4");
+      } catch (_) {}
+      
+      C.state = { rateUsdToNew: 0, cashBoxNew: 0, cashBoxUsd: 0, cashBoxDeposits: [], categories: [], deposits: [], expenses: [], personalWithdrawals: [], debts: [], debtSettlements: [] };
+      C.saveState(); 
+      
+      C.renderMainVault(); C.refreshSelects(); C.renderVaultCategories(); C.renderCashBoxLog(); C.renderExpenseLog(); C.renderDebtLog();
+      C.closeModal("adminModal");
+      C.showToast("🗑️ تم تفريغ البيانات");
+    });
+  });
+
+  // ═══════════ التهيئة ═══════════
+  function init() {
+    C.loadState();
+    C.renderMainVault(); C.refreshSelects(); C.renderVaultCategories(); C.renderCashBoxLog(); C.renderExpenseLog(); C.renderDebtLog();
+    document.getElementById("depDateInput").value = C.nowIso();
+    document.getElementById("cbDateInput").value = C.nowIso();
+    document.getElementById("expDateInput").value = C.nowIso();
+    document.getElementById("extDateInput").value = C.nowIso();
+    document.getElementById("personalDateInput").value = C.nowIso();
+    document.getElementById("debtDateInput").value = C.nowIso();
+    console.log("✅ Chad A. V. S (V6) - جاهز");
+  }
+  init();
+})();
+</script>
+</body>
+</html>
