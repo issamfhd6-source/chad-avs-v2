@@ -1902,142 +1902,143 @@
     C.closeModal("calcModal");
     C.showToast("📤 رُحّل للسحب");
   });
+// ═══════════ التصدير والاستيراد الآمن ═══════════
 
-  // ═══════════ التصدير (الحفظ والمشاركة) ═══════════
-  document.getElementById("exportDataBtn").addEventListener("click", async () => {
-    const payload = {
-      app: "Chad A. V. S", version: 6, exportedAt: C.nowIso(),
-      data: C.state
-    };
-    const json = JSON.stringify(payload, null, 2);
-    const filename = "ChadAVS_Backup.json";
+// 1. التصدير
+document.getElementById("exportDataBtn").addEventListener("click", async () => {
+  const payload = {
+    app: "Chad A. V. S", version: 6, exportedAt: C.nowIso(),
+    data: C.state
+  };
+  const json = JSON.stringify(payload, null, 2);
+  const filename = "ChadAVS_Backup.json";
 
-    if (window.Capacitor && window.Capacitor.Plugins) {
-      try {
-        const { Filesystem, Directory, Encoding } = window.Capacitor.Plugins;
-        const { Share } = window.Capacitor.Plugins;
-
-        // حفظ الملف في ذاكرة التخزين المؤقت
-        const result = await Filesystem.writeFile({
-          path: filename,
-          data: json,
-          directory: Directory.Cache,
-          encoding: Encoding.UTF8
-        });
-
-        // فتح قائمة المشاركة
-        await Share.share({
-          title: 'نسخة احتياطية - Chad A. V. S',
-          text: 'يرجى حفظ الملف في Google Drive أو إرساله لنفسك كنسخة احتياطية.',
-          url: result.uri,
-          dialogTitle: 'اختر مكان حفظ النسخة الاحتياطية'
-        });
-
-        return; 
-      } catch (err) {
-        console.error("Export Error:", err);
-        C.showToast("⚠️ تعذر فتح قائمة المشاركة. جاري التنزيل...");
-      }
-    }
-
-    // الحل الاحتياطي
+  if (window.Capacitor && window.Capacitor.Plugins) {
     try {
-      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-      C.showToast("✅ تم تنزيل الملف (تحقق من التنزيلات)");
-    } catch (e) {
-      C.showToast("⚠️ فشل التنزيل العادي.");
+      const { Filesystem, Directory, Encoding } = window.Capacitor.Plugins;
+      const { Share } = window.Capacitor.Plugins;
+
+      // 1. حفظ الملف في ذاكرة التخزين المؤقت (مسموح دائماً في أندرويد)
+      const result = await Filesystem.writeFile({
+        path: filename,
+        data: json,
+        directory: Directory.Cache,
+        encoding: Encoding.UTF8
+      });
+
+      // 2. فتح قائمة المشاركة ليقوم المستخدم بحفظه أو إرساله
+      await Share.share({
+        title: 'نسخة احتياطية - Chad A. V. S',
+        text: 'يرجى حفظ الملف في Google Drive أو إرساله لنفسك كنسخة احتياطية.',
+        url: result.uri,
+        dialogTitle: 'اختر مكان حفظ النسخة الاحتياطية'
+      });
+
+      return; // نجحت العملية
+    } catch (err) {
+      console.error("Export Error:", err);
+      C.showToast("⚠️ تعذر فتح المشاركة. جاري التنزيل كملف...");
     }
-  });
+  }
 
-  // ═══════════ الاستيراد ═══════════
-  document.getElementById("importDataBtn").addEventListener("click", () => {
-    const inp = document.getElementById("importFileInput"); 
-    inp.value = ""; 
-    inp.click();
-  });
+  // 3. الحل الاحتياطي (للمتصفح فقط)
+  try {
+    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    C.showToast("✅ تم تنزيل الملف (تحقق من التنزيلات)");
+  } catch (e) {
+    C.showToast("⚠️ فشل التنزيل العادي.");
+  }
+});
 
-  document.getElementById("importFileInput").addEventListener("change", (e) => {
-    const file = e.target.files?.[0]; 
-    if (!file) return;
-    
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const parsed = JSON.parse(String(ev.target.result || ""));
-        const src = parsed?.data && typeof parsed.data === "object" ? parsed.data : parsed;
-        
-        if (!src || !Array.isArray(src.categories)) {
-          C.showToast("⚠️ ملف غير صالح أو تالف");
-          return;
-        }
+// 2. الاستيراد
+document.getElementById("importDataBtn").addEventListener("click", () => {
+  const inp = document.getElementById("importFileInput"); 
+  inp.value = ""; 
+  inp.click();
+});
 
-        const current = C.state;
-        const summary = `
-          <div class="notice info">
-            <strong>📊 البيانات الجديدة (من الملف):</strong>
-            <div class="muted" style="margin-top:6px;line-height:1.8;">
-              • الأصناف: <strong>${(src.categories || []).length}</strong><br>
-              • الإيداعات: <strong>${(src.deposits || []).length}</strong><br>
-              • المصروفات: <strong>${(src.expenses || []).length}</strong><br>
-              • الديون: <strong>${(src.debts || []).length}</strong>
-            </div>
-          </div>
-          <div class="notice bad">
-            <strong>⚠️ البيانات الحالية (ستُستبدل):</strong>
-            <div class="muted" style="margin-top:6px;line-height:1.8;">
-              • الأصناف: ${current.categories.length} | الإيداعات: ${current.deposits.length}<br>
-              • المصروفات: ${current.expenses.length} | الديون: ${current.debts.length}
-            </div>
-          </div>
-          <div class="muted" style="text-align:center;margin-top:8px;">هل تريد المتابعة واستبدال البيانات؟</div>
-        `;
-        
-        document.getElementById("confirmTitle").textContent = "استيراد البيانات";
-        document.getElementById("confirmBody").innerHTML = summary;
-        C.openModal("confirmModal");
-        
-        document.getElementById("confirmOkBtn").onclick = () => {
-          try { localStorage.setItem("CHAD_A_V_S_BACKUP_BEFORE_IMPORT", JSON.stringify(current)); } catch (_) {}
-          
-          const safeState = {
-            rateUsdToNew: Number(src.rateUsdToNew) || 0,
-            cashBoxNew: Number(src.cashBoxNew) || 0,
-            cashBoxUsd: C.roundUsd(Number(src.cashBoxUsd) || 0),
-            cashBoxDeposits: Array.isArray(src.cashBoxDeposits) ? src.cashBoxDeposits.map(C.normalizeCashBoxDeposit) : [],
-            categories: (src.categories || []).map(C.normalizeCategory),
-            deposits: Array.isArray(src.deposits) ? src.deposits : [],
-            expenses: Array.isArray(src.expenses) ? src.expenses : [],
-            personalWithdrawals: Array.isArray(src.personalWithdrawals) ? src.personalWithdrawals.map(C.normalizePersonalWithdrawal) : [],
-            debts: Array.isArray(src.debts) ? src.debts.map(C.normalizeDebt) : [],
-            debtSettlements: Array.isArray(src.debtSettlements) ? src.debtSettlements : [],
-            lastBackupDate: String(src.lastBackupDate || "")
-          };
-
-          C.state = safeState;
-          C.saveState();
-          
-          C.renderMainVault(); C.refreshSelects(); C.renderVaultCategories(); 
-          C.renderCashBoxLog(); C.renderExpenseLog(); C.renderDebtLog();
-          
-          C.closeModal("confirmModal"); C.closeModal("backupModal");
-          C.showToast("✅ تم استيراد البيانات بنجاح");
-        };
-        document.getElementById("confirmCancelBtn").onclick = () => C.closeModal("confirmModal");
-
-      } catch (err) { 
-        C.showToast("⚠️ تعذر قراءة الملف"); 
+document.getElementById("importFileInput").addEventListener("change", (e) => {
+  const file = e.target.files?.[0]; 
+  if (!file) return;
+  
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    try {
+      const parsed = JSON.parse(String(ev.target.result || ""));
+      const src = parsed?.data && typeof parsed.data === "object" ? parsed.data : parsed;
+      
+      if (!src || !Array.isArray(src.categories)) {
+        C.showToast("⚠️ ملف غير صالح أو تالف");
+        return;
       }
-    };
-    reader.readAsText(file, "utf-8");
-  });
+
+      const current = C.state;
+      const summary = `
+        <div class="notice info">
+          <strong>📊 البيانات الجديدة (من الملف):</strong>
+          <div class="muted" style="margin-top:6px;line-height:1.8;">
+            • الأصناف: <strong>${(src.categories || []).length}</strong><br>
+            • الإيداعات: <strong>${(src.deposits || []).length}</strong><br>
+            • المصروفات: <strong>${(src.expenses || []).length}</strong><br>
+            • الديون: <strong>${(src.debts || []).length}</strong>
+          </div>
+        </div>
+        <div class="notice bad">
+          <strong>⚠️ البيانات الحالية (ستُستبدل):</strong>
+          <div class="muted" style="margin-top:6px;line-height:1.8;">
+            • الأصناف: ${current.categories.length} | الإيداعات: ${current.deposits.length}<br>
+            • المصروفات: ${current.expenses.length} | الديون: ${current.debts.length}
+          </div>
+        </div>
+        <div class="muted" style="text-align:center;margin-top:8px;">هل تريد المتابعة واستبدال البيانات؟</div>
+      `;
+      
+      document.getElementById("confirmTitle").textContent = "استيراد البيانات";
+      document.getElementById("confirmBody").innerHTML = summary;
+      C.openModal("confirmModal");
+      
+      document.getElementById("confirmOkBtn").onclick = () => {
+        try { localStorage.setItem("CHAD_A_V_S_BACKUP_BEFORE_IMPORT", JSON.stringify(current)); } catch (_) {}
+        
+        const safeState = {
+          rateUsdToNew: Number(src.rateUsdToNew) || 0,
+          cashBoxNew: Number(src.cashBoxNew) || 0,
+          cashBoxUsd: C.roundUsd(Number(src.cashBoxUsd) || 0),
+          cashBoxDeposits: Array.isArray(src.cashBoxDeposits) ? src.cashBoxDeposits.map(C.normalizeCashBoxDeposit) : [],
+          categories: (src.categories || []).map(C.normalizeCategory),
+          deposits: Array.isArray(src.deposits) ? src.deposits : [],
+          expenses: Array.isArray(src.expenses) ? src.expenses : [],
+          personalWithdrawals: Array.isArray(src.personalWithdrawals) ? src.personalWithdrawals.map(C.normalizePersonalWithdrawal) : [],
+          debts: Array.isArray(src.debts) ? src.debts.map(C.normalizeDebt) : [],
+          debtSettlements: Array.isArray(src.debtSettlements) ? src.debtSettlements : [],
+          lastBackupDate: String(src.lastBackupDate || "")
+        };
+
+        C.state = safeState;
+        C.saveState();
+        
+        C.renderMainVault(); C.refreshSelects(); C.renderVaultCategories(); 
+        C.renderCashBoxLog(); C.renderExpenseLog(); C.renderDebtLog();
+        
+        C.closeModal("confirmModal"); C.closeModal("backupModal");
+        C.showToast("✅ تم استيراد البيانات بنجاح");
+      };
+      document.getElementById("confirmCancelBtn").onclick = () => C.closeModal("confirmModal");
+
+    } catch (err) { 
+      C.showToast("⚠️ تعذر قراءة الملف"); 
+    }
+  };
+  reader.readAsText(file, "utf-8");
+});
 
   // ═══════════ تفريغ البيانات ═══════════
   document.getElementById("resetDataBtn").addEventListener("click", () => {
