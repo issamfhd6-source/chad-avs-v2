@@ -412,3 +412,267 @@
   </div>
 
   <div class="toast" id="toast"></div>
+<script>
+(function() {
+  "use strict";
+
+  const PROFIT_UNIT_NEW = 10;
+  const SAVINGS_DIVISOR = 5;
+  const STORAGE_KEY = "CHAD_A_V_S_VAULT_V8";
+  const CATEGORY_COLORS = ["#e74c3c","#e67e22","#f1c40f","#2ecc71","#1abc9c","#3498db","#9b59b6","#e91e63","#95a5a6","#5d6d7e"];
+
+  let pendingSupplement = null;
+  let currentModalId = null;
+  let calcExpr = "";
+  let calcLastVal = 0;
+
+  // الحالة الأساسية
+  let state = {
+    rateUsdToNew: 0,
+    cashBoxNew: 0, // الكاش الفعلي
+    cashBoxUsd: 0,
+    profitPoolNew: 0, // محفظة الربح المتاح
+    savingsPoolNew: 0, // محفظة التوفير المتاح
+    cashBoxDeposits: [],
+    categories: [],
+    deposits: [],
+    expenses: [],
+    personalWithdrawals: [],
+    debts: [],
+    debtSettlements: []
+  };
+
+  function showToast(msg) {
+    const t = document.getElementById("toast");
+    if (!t) return;
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => t.classList.remove("show"), 3800);
+  }
+  function roundUsd(n) { const num = Number(n) || 0; return Number.isFinite(num) ? Math.round((num + Number.EPSILON) * 100) / 100 : 0; }
+  function fmtNew(n) { const num = Number(n) || 0; if (!Number.isFinite(num)) return "0"; return Number.isInteger(num) ? num.toLocaleString("en-US") : num.toLocaleString("en-US", { maximumFractionDigits: 2 }); }
+  function fmtUsd(n) { return roundUsd(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function fmtCurr(n, c) { return c === "usd" ? fmtUsd(n) : fmtNew(n); }
+  function currLabel(c) { return c === "usd" ? "دولار $" : "ل.س جديدة"; }
+  function prioLabel(p) { return p === "necessities" ? "الضروريات" : p === "normal" ? "عادية" : "كماليات"; }
+  function escapeHtml(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+  function genId(p) { return p + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7); }
+
+  function nowIso() { const d = new Date(); const pad = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+  function dateKey() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
+  function displayDate(iso) {
+    if (!iso) return "—";
+    try {
+      const d = new Date(iso); if (isNaN(d.getTime())) return iso;
+      const pad = n => String(n).padStart(2, "0");
+      const dayNames = ["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"];
+      const monthNames = ["كانون الثاني","شباط","آذار","نيسان","أيار","حزيران","تموز","آب","أيلول","تشرين الأول","تشرين الثاني","كانون الأول"];
+      const h = d.getHours(), h12 = h % 12 || 12, ampm = h < 12 ? "ص" : "م";
+      return `${dayNames[d.getDay()]} ${d.getDate()} ${monthNames[d.getMonth()]} ${d.getFullYear()} — ${h12}:${pad(d.getMinutes())} ${ampm}`;
+    } catch (_) { return iso; }
+  }
+  function isoToTimestamp(iso) { if (!iso) return 0; const t = new Date(iso).getTime(); return Number.isFinite(t) ? t : 0; }
+
+  // دوال التطبيع
+  function normalizeCategory(c) {
+    return { id: c.id || genId("cat"), name: String(c.name || "صنف"), color: c.color || CATEGORY_COLORS[Math.floor(Math.random() * CATEGORY_COLORS.length)], balanceNew: Number(c.balanceNew) || 0, balanceUsd: roundUsd(Number(c.balanceUsd) || 0), profitPerTenNew: Number(c.profitPerTenNew) || 0, archived: !!c.archived };
+  }
+  function normalizeDebt(d) {
+    const amt = Number(d.amount) || 0; const rem = d.remainingAmount !== undefined ? Number(d.remainingAmount) : amt;
+    return { id: d.id || genId("debt"), direction: d.direction === "owe" ? "owe" : "mine", scope: d.direction === "owe" ? "general" : (d.scope === "general" ? "general" : "category"), person: String(d.person || "غير محدد"), categoryId: d.categoryId || "", categoryName: d.categoryName || "", currency: d.currency === "usd" ? "usd" : "new", amount: d.currency === "usd" ? roundUsd(amt) : amt, originalAmount: d.currency === "usd" ? roundUsd(amt) : amt, remainingAmount: Math.max(0, d.currency === "usd" ? roundUsd(rem) : rem), note: d.note || "", date: d.date || nowIso(), creationSources: Array.isArray(d.creationSources) ? d.creationSources : [], settlements: Array.isArray(d.settlements) ? d.settlements : [] };
+  }
+  function normalizePersonalWithdrawal(p) { return { id: p.id || genId("pw"), amount: Number(p.amount) || 0, currency: "new", note: p.note || "", date: p.date || nowIso() }; }
+  function normalizeCashBoxDeposit(d) { return { id: d.id || genId("cbd"), amount: Number(d.amount) || 0, currency: d.currency === "usd" ? "usd" : "new", note: d.note || "", date: d.date || nowIso() }; }
+
+  // التخزين
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("CHAD_A_V_S_VAULT_V7");
+      if (!raw) return;
+      const p = JSON.parse(raw);
+      state = {
+        rateUsdToNew: Number(p.rateUsdToNew) || 0, cashBoxNew: Number(p.cashBoxNew) || 0, cashBoxUsd: roundUsd(Number(p.cashBoxUsd) || 0),
+        profitPoolNew: Number(p.profitPoolNew) || 0, savingsPoolNew: Number(p.savingsPoolNew) || 0,
+        cashBoxDeposits: Array.isArray(p.cashBoxDeposits) ? p.cashBoxDeposits.map(normalizeCashBoxDeposit) : [],
+        categories: Array.isArray(p.categories) ? p.categories.map(normalizeCategory) : [],
+        deposits: Array.isArray(p.deposits) ? p.deposits : [], expenses: Array.isArray(p.expenses) ? p.expenses : [],
+        personalWithdrawals: Array.isArray(p.personalWithdrawals) ? p.personalWithdrawals.map(normalizePersonalWithdrawal) : [],
+        debts: Array.isArray(p.debts) ? p.debts.map(normalizeDebt) : [], debtSettlements: Array.isArray(p.debtSettlements) ? p.debtSettlements : []
+      };
+    } catch (e) { console.error("loadState", e); }
+  }
+  function saveState() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); return true; } catch (_) { showToast("⚠️ تعذر الحفظ"); return false; } }
+
+  // العملات
+  function convertAmount(amount, from, to, customRate) {
+    const val = Number(amount) || 0; if (val === 0 || from === to) return to === "usd" ? roundUsd(val) : val;
+    const rate = customRate !== undefined ? Number(customRate) : (Number(state.rateUsdToNew) || 0); if (rate <= 0) return NaN;
+    if (from === "usd" && to === "new") return val * rate; if (from === "new" && to === "usd") return roundUsd(val / rate); return NaN;
+  }
+  function getRateSafe() { const r = Number(state.rateUsdToNew) || 0; return r > 0 ? r : 0; }
+  function hasRate() { return getRateSafe() > 0; }
+
+  // الحسابات
+  function computeSplit(cat, grossAmount, curr, customRate) {
+    const val = curr === "usd" ? roundUsd(grossAmount) : (Number(grossAmount) || 0); const ratePerTen = Number(cat.profitPerTenNew) || 0;
+    if (val <= 0 || ratePerTen <= 0) return { grossAmount: val, netVaultAmount: val, originalProfitNew: 0, netProfitNew: 0, savingsNew: 0 };
+    const grossInNew = convertAmount(val, curr, "new", customRate); if (Number.isNaN(grossInNew) || grossInNew <= 0) return null;
+    const originalProfitNew = (grossInNew / PROFIT_UNIT_NEW) * ratePerTen; const savingsNew = originalProfitNew / SAVINGS_DIVISOR; const netProfitNew = originalProfitNew - savingsNew;
+    const dedInCurr = convertAmount(originalProfitNew, "new", curr, customRate); if (Number.isNaN(dedInCurr)) return null;
+    let netVaultAmount = Math.max(0, val - dedInCurr); if (curr === "usd") netVaultAmount = roundUsd(netVaultAmount);
+    return { grossAmount: val, netVaultAmount, originalProfitNew, netProfitNew, savingsNew };
+  }
+
+  function findCategory(id) { return state.categories.find(c => c.id === id); }
+  function getCategoryBalanceInCurr(cat, targetCurr, customRate) {
+    const bNew = Number(cat.balanceNew) || 0; const bUsd = Number(cat.balanceUsd) || 0;
+    if (targetCurr === "new") { if (bUsd === 0) return bNew; const u2n = convertAmount(bUsd, "usd", "new", customRate); return Number.isNaN(u2n) ? NaN : bNew + u2n; }
+    else { if (bNew === 0) return roundUsd(bUsd); const n2u = convertAmount(bNew, "new", "usd", customRate); return Number.isNaN(n2u) ? NaN : roundUsd(bUsd + n2u); }
+  }
+  function addToCategory(cat, amount, curr) { const val = curr === "usd" ? roundUsd(amount) : (Number(amount) || 0); if (curr === "new") cat.balanceNew = (Number(cat.balanceNew) || 0) + val; else cat.balanceUsd = roundUsd((Number(cat.balanceUsd) || 0) + val); }
+  function deductFromCategory(cat, amount, curr, customRate) {
+    let rem = curr === "usd" ? roundUsd(amount) : (Number(amount) || 0); if (rem <= 0) return true;
+    const avail = getCategoryBalanceInCurr(cat, curr, customRate); if (Number.isNaN(avail) || avail + 1e-5 < rem) return false;
+    const directProp = curr === "new" ? "balanceNew" : "balanceUsd"; const directBal = Number(cat[directProp]) || 0; const takeDirect = Math.min(directBal, rem);
+    cat[directProp] = curr === "usd" ? roundUsd(directBal - takeDirect) : (directBal - takeDirect); rem = curr === "usd" ? roundUsd(rem - takeDirect) : (rem - takeDirect);
+    if (rem > 1e-5) {
+      const otherCurr = curr === "new" ? "usd" : "new"; const otherProp = otherCurr === "new" ? "balanceNew" : "balanceUsd"; const otherBal = Number(cat[otherProp]) || 0;
+      const rate = customRate !== undefined ? customRate : state.rateUsdToNew; const needed = convertAmount(rem, curr, otherCurr, rate); if (Number.isNaN(needed)) return false;
+      cat[otherProp] = otherCurr === "usd" ? Math.max(0, roundUsd(otherBal - needed)) : Math.max(0, otherBal - needed);
+    }
+    return true;
+  }
+
+  // 🌟 الربح يذهب لصندوق النقد تلقائياً عند الإيداع
+  function applyDepositToCategory(cat, grossAmount, curr, customRate) {
+    const sp = computeSplit(cat, grossAmount, curr, customRate); if (!sp) return null;
+    addToCategory(cat, sp.netVaultAmount, curr);
+    
+    // إضافة الربح والتوفير للمحافظ الخاصة بهما (صندوق النقد)
+    state.profitPoolNew += sp.netProfitNew;
+    state.savingsPoolNew += sp.savingsNew;
+    
+    return sp;
+  }
+
+  function addToCashBox(amount, curr) {
+    const val = curr === "usd" ? roundUsd(amount) : (Number(amount) || 0);
+    if (curr === "new") state.cashBoxNew = (Number(state.cashBoxNew) || 0) + val;
+    else state.cashBoxUsd = roundUsd((Number(state.cashBoxUsd) || 0) + val);
+  }
+
+  // 🌟 أي خصم مرتبط بالربح والتوفير (كاش -> ربح -> توفير)
+  function deductFromCashBox(amount, curr, customRate) {
+    let rem = curr === "usd" ? roundUsd(amount) : (Number(amount) || 0); if (rem <= 0) return true;
+    const rate = customRate !== undefined ? customRate : state.rateUsdToNew;
+    const remInNew = curr === "usd" ? rem * rate : rem;
+    if (Number.isNaN(remInNew)) return false;
+
+    // حساب الإجمالي المتاح في صندوق النقد
+    const totalAvail = state.cashBoxNew + (rate > 0 ? state.cashBoxUsd * rate : 0) + state.profitPoolNew + state.savingsPoolNew;
+    if (totalAvail + 1e-5 < remInNew) return false;
+
+    // 1. الخصم من الكاش الفعلي
+    if (state.cashBoxNew > 0) {
+      const take = Math.min(state.cashBoxNew, remInNew);
+      state.cashBoxNew -= take;
+      remInNew -= take;
+    }
+    if (remInNew <= 1e-5) return true;
+
+    // 2. الخصم من الربح المتاح
+    if (state.profitPoolNew > 0) {
+      const take = Math.min(state.profitPoolNew, remInNew);
+      state.profitPoolNew -= take;
+      remInNew -= take;
+    }
+    if (remInNew <= 1e-5) return true;
+
+    // 3. الخصم من التوفير المتاح
+    if (state.savingsPoolNew > 0) {
+      const take = Math.min(state.savingsPoolNew, remInNew);
+      state.savingsPoolNew -= take;
+      remInNew -= take;
+    }
+    return remInNew <= 1e-5;
+  }
+
+  // الإجماليات
+  function getTotals() {
+    let sumNew = 0, sumUsd = 0;
+    state.categories.forEach(cat => { sumNew += Number(cat.balanceNew) || 0; sumUsd += Number(cat.balanceUsd) || 0; });
+    const rate = getRateSafe();
+    const totalVaultNew = sumNew + (rate > 0 ? sumUsd * rate : 0); const totalVaultUsd = rate > 0 ? roundUsd(totalVaultNew / rate) : roundUsd(sumUsd);
+    
+    // صندوق النقد الإجمالي = الكاش + الربح + التوفير
+    const cbNew = Number(state.cashBoxNew) || 0; const cbUsd = Number(state.cashBoxUsd) || 0;
+    const totalCbNew = cbNew + (rate > 0 ? cbUsd * rate : 0) + state.profitPoolNew + state.savingsPoolNew;
+    const totalCbUsd = rate > 0 ? roundUsd(totalCbNew / rate) : roundUsd(cbUsd);
+
+    return {
+      totalVaultNew, totalVaultUsd,
+      cashBoxTotalNew: totalCbNew, cashBoxTotalUsd: totalCbUsd,
+      availableProfitNew: state.profitPoolNew,
+      availableSavingsNew: state.savingsPoolNew,
+      rate
+    };
+  }
+
+  // الديون
+  function applyDebtCreation(debt) {
+    if (debt.direction === "mine" && debt.scope === "category") return { ok: true };
+    if (debt.direction === "owe") return { ok: true };
+    if (debt.direction === "mine" && debt.scope === "general") {
+      if (!deductFromCashBox(debt.amount, debt.currency)) return { ok: false, msg: `رصيد صندوق النقد غير كافٍ.` };
+      debt.creationSources = [{ type: "cashbox", amount: debt.amount }]; return { ok: true };
+    }
+    return { ok: false, msg: "نوع دين غير معروف" };
+  }
+
+  function applyDebtSettlement(debt, payAmount, payCurr, customRate) {
+    const rate = (customRate !== undefined && customRate > 0) ? Number(customRate) : getRateSafe();
+    const inDebtCurr = convertAmount(payAmount, payCurr, debt.currency, rate); if (Number.isNaN(inDebtCurr)) return { ok: false, msg: "أدخل سعر الصرف." };
+    const effectiveInDebt = Math.min(inDebtCurr, debt.remainingAmount); if (effectiveInDebt <= 0) return { ok: false, msg: "قيمة غير صالحة." };
+    const effectiveInPay = convertAmount(effectiveInDebt, debt.currency, payCurr, rate); if (Number.isNaN(effectiveInPay)) return { ok: false, msg: "تعذر التحويل." };
+
+    if (debt.direction === "owe") {
+      let rem = effectiveInPay;
+      const sources = [];
+      if (!deductFromCashBox(rem, payCurr, rate)) return { ok: false, msg: "الرصيد لا يكفي" };
+      debt.remainingAmount = debt.currency === "usd" ? roundUsd(debt.remainingAmount - effectiveInDebt) : (debt.remainingAmount - effectiveInDebt);
+      debt.settlements.push({ amount: effectiveInPay, currency: payCurr, inDebtCurr: effectiveInDebt, date: nowIso() });
+      return { ok: true };
+    }
+    if (debt.scope === "general") {
+      addToCashBox(effectiveInPay, payCurr); debt.remainingAmount = debt.currency === "usd" ? roundUsd(debt.remainingAmount - effectiveInDebt) : (debt.remainingAmount - effectiveInDebt);
+      debt.settlements.push({ amount: effectiveInPay, currency: payCurr, inDebtCurr: effectiveInDebt, date: nowIso() }); return { ok: true };
+    }
+    const cat = findCategory(debt.categoryId); if (!cat) return { ok: false, msg: "الصنف غير موجود." };
+    const split = computeSplit(cat, effectiveInPay, payCurr, rate); if (!split) return { ok: false, msg: "أدخل سعر الصرف." };
+    addToCategory(cat, split.netVaultAmount, payCurr);
+    state.profitPoolNew += split.netProfitNew; state.savingsPoolNew += split.savingsNew;
+    debt.remainingAmount = debt.currency === "usd" ? roundUsd(debt.remainingAmount - effectiveInDebt) : (debt.remainingAmount - effectiveInDebt);
+    debt.settlements.push({ amount: effectiveInPay, currency: payCurr, inDebtCurr: effectiveInDebt, date: nowIso(), netAdded: split.netVaultAmount, profitNew: split.netProfitNew, savingsNew: split.savingsNew });
+    return { ok: true };
+  }
+
+  // 🌟 السحب الشخصي حصراً من التوفير
+  function applyPersonalWithdrawal(amount) {
+    if (amount > state.savingsPoolNew + 1e-4) return { ok: false, msg: `المتاح من التوفير هو ${fmtNew(state.savingsPoolNew)} ل.س فقط.` };
+    state.savingsPoolNew -= amount;
+    state.personalWithdrawals.push(normalizePersonalWithdrawal({ amount, note: "", date: nowIso() })); return { ok: true };
+  }
+
+  window.__CHAD = {
+    get state() { return state; }, set state(v) { state = v; },
+    showToast, roundUsd, fmtNew, fmtUsd, fmtCurr, currLabel, prioLabel, escapeHtml, genId, nowIso, dateKey, displayDate, isoToTimestamp,
+    normalizeCategory, normalizeDebt, normalizePersonalWithdrawal, normalizeCashBoxDeposit, loadState, saveState,
+    convertAmount, getRateSafe, hasRate, computeSplit, findCategory, getCategoryBalanceInCurr, addToCategory, deductFromCategory,
+    applyDepositToCategory, getTotals, addToCashBox, deductFromCashBox, applyDebtCreation, applyDebtSettlement, applyPersonalWithdrawal, CATEGORY_COLORS,
+    _getPending: () => pendingSupplement, _setPending: (v) => { pendingSupplement = v; },
+    _getModal: () => currentModalId, _setModal: (v) => { currentModalId = v; },
+    _getCalc: () => ({ expr: calcExpr, val: calcLastVal }), _setCalc: (expr, val) => { calcExpr = expr; calcLastVal = val; }
+  };
+})();
+</script>
