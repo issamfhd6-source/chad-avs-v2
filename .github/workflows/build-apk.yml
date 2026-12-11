@@ -1,29 +1,27 @@
-name: Build Release APK
+name: Build Signed Release APK
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: 20
 
-      - name: Set up Java 21
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
-          distribution: "zulu"
-          java-version: "21"
+          distribution: 'zulu'
+          java-version: '21'
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
@@ -31,18 +29,18 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Create and sync Android project
+      - name: Add Android platform & Sync
         run: |
           npx cap add android
           npx cap sync android
 
-      # 1. إنشاء مفتاح توقيع تلقائي
+      # إنشاء مفتاح توقيع تلقائي في السحابة
       - name: Generate Keystore
         run: |
           keytool -genkey -v -keystore my-release-key.keystore -alias my-key-alias -keyalg RSA -keysize 2048 -validity 10000 -storepass password123 -keypass password123 -dname "CN=ChadAVS, OU=Dev, O=Dev, L=City, ST=State, C=SY"
 
-      # 2. إعداد ملفات Gradle لاستخدام المفتاح
-      - name: Configure Keystore in Gradle
+      # إعداد ملفات Gradle لاستخدام المفتاح
+      - name: Configure Signing in build.gradle
         run: |
           cat >> android/app/build.gradle <<EOL
           android {
@@ -58,19 +56,25 @@ jobs:
                   release {
                       signingConfig signingConfigs.release
                       minifyEnabled false
+                      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
                   }
               }
           }
           EOL
 
-      # 3. بناء نسخة Release
+      # إصلاح تعارض مكتبات Kotlin
+      - name: Fix Kotlin Version Conflict
+        run: |
+          sed -i '/^android {/i\configurations.all { resolutionStrategy { force "org.jetbrains.kotlin:kotlin-stdlib:1.8.22" } }\n' android/app/build.gradle
+
+      # بناء نسخة Release موقعة
       - name: Build Release APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease
 
-      # 4. رفع الملف النهائي
+      # رفع الملف النهائي
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
