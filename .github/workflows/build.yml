@@ -70,6 +70,6 @@ jobs:
           echo "signed with stable key"
       - uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-    path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+         name: app-debug
+         path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           
