@@ -10,6 +10,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Locate or extract project root
+        run: |
+          set -euo pipefail
+          SETTINGS=$(find . -maxdepth 3 -name 'settings.gradle.kts' -o -name 'settings.gradle' | head -n 1 || true)
+          if [ -z "$SETTINGS" ]; then
+            ZIP=$(find . -maxdepth 2 -name '*.zip' | head -n 1 || true)
+            if [ -n "$ZIP" ]; then
+              echo "Extracting $ZIP..."
+              unzip -o "$ZIP" -d .
+              SETTINGS=$(find . -maxdepth 4 -name 'settings.gradle.kts' -o -name 'settings.gradle' | head -n 1 || true)
+            fi
+          fi
+          if [ -z "$SETTINGS" ]; then
+            echo "Could not find settings.gradle.kts or any project ZIP. Repo contents:" >&2
+            find . -maxdepth 3 -not -path './.git*' >&2
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Using project directory: $PROJECT_DIR"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,10 +45,13 @@ jobs:
         with:
           gradle-version: "8.2"
       - name: Run Unit Tests
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle testDebugUnitTest --no-daemon --stacktrace
       - name: Build Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle assembleDebug --no-daemon --stacktrace
       - name: Sign with the stable CHAD key
+        working-directory: ${{ env.PROJECT_DIR }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -48,5 +71,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
-          path: app/build/outputs/apk/debug/*.apk
+    path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
           
